@@ -17,10 +17,12 @@ const nextConfig = {
     return config;
   },
   async rewrites() {
-    let rawApiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:3001';
-    let cleanBaseUrl = rawApiUrl.replace(/\/api\/?$/, '').replace(/\/+$/, '');
+    // Only proxy /api/* externally when explicitly opted into a standalone Fastify backend.
+    if (process.env.USE_EXTERNAL_API !== 'true' || !process.env.NEXT_PUBLIC_API_URL) {
+      return [];
+    }
 
-    // Auto-fix accidental typos like httmp:// or missing http://
+    let cleanBaseUrl = process.env.NEXT_PUBLIC_API_URL.replace(/\/api\/?$/, '').replace(/\/+$/, '');
     if (cleanBaseUrl.startsWith('httmp://')) {
       cleanBaseUrl = cleanBaseUrl.replace('httmp://', 'http://');
     } else if (!cleanBaseUrl.startsWith('http://') && !cleanBaseUrl.startsWith('https://')) {

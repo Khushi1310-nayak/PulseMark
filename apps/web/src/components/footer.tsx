@@ -12,6 +12,7 @@ interface FooterProps {
 
 export function Footer({ feedSource = 'LIVE_FEED', lastPingMs = 24 }: FooterProps) {
   const [liveLatency, setLiveLatency] = useState<number | null>(null);
+  const [liveFeedSource, setLiveFeedSource] = useState<string>(feedSource);
   const [isConnected, setIsConnected] = useState<boolean>(true);
 
   // Measure actual round-trip network latency to API
@@ -28,6 +29,14 @@ export function Footer({ feedSource = 'LIVE_FEED', lastPingMs = 24 }: FooterProp
           const elapsed = Math.round(performance.now() - start);
           setLiveLatency(elapsed);
           setIsConnected(true);
+          try {
+            const payload = await res.json();
+            if (payload?.feedHealth?.source) {
+              setLiveFeedSource(payload.feedHealth.source);
+            }
+          } catch {
+            // ignore non-json health body
+          }
         } else if (isMounted) {
           setIsConnected(false);
         }
@@ -48,7 +57,7 @@ export function Footer({ feedSource = 'LIVE_FEED', lastPingMs = 24 }: FooterProp
 
   const displayedLatency = liveLatency !== null ? liveLatency : lastPingMs;
   const getSourceBadge = () => {
-    switch (feedSource) {
+    switch (liveFeedSource) {
       case 'LIVE_FEED':
         return <span className="text-emerald-400 font-mono">● LIVE</span>;
       case 'STALE_REDIS_CACHE':

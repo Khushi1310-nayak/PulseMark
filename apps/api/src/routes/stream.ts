@@ -43,6 +43,7 @@ export const streamRoutes: FastifyPluginAsync = async (fastify) => {
         requiresAttention: e.requiresAttention,
         isStale: e.isStale,
       })),
+      allEvaluations: initialMarket.allEvaluations,
       attentionDesk: initialMarket.attentionDesk,
       feedHealth,
     });

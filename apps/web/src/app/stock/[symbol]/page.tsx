@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { StockDeepDiveResponse, StockHistoricalCandle } from '@pulsemark/shared';
+import { StockDeepDiveResponse, StockHistoricalCandle, isValidAuditLogEntry } from '@pulsemark/shared';
 import { api } from '../../../lib/api';
 import { formatINR, formatPercent, formatVolume, formatTime, formatBenchmarkTimeLabel } from '../../../lib/utils';
 import { StockChart } from '../../../components/stock-chart';
@@ -84,44 +84,7 @@ export default function StockDeepDivePage() {
   const isPositiveDay = current.change24hPercent >= 0;
 
   // Universal sanity filter: remove artificial crashes caused by legacy pre-demerger/pre-split baseline mismatches across all companies
-  const cleanAuditLogs = (auditLogs || []).filter((log) => {
-    // Drop impossible large-cap plunge percentages (> 20%)
-    if (
-      /(-[2-9]\d+(\.\d+)?%)/.test(log.title) ||
-      /(-[2-9]\d+(\.\d+)?%)/.test(log.details) ||
-      log.title.includes('53.') ||
-      log.title.includes('54.') ||
-      log.details.includes('53.') ||
-      log.details.includes('54.')
-    ) {
-      return false;
-    }
-
-    // Drop stale pre-split / pre-demerger price references
-    if (
-      log.details.includes('985') ||
-      log.details.includes('984') ||
-      log.details.includes('2894') ||
-      log.details.includes('4108') ||
-      log.details.includes('1465') ||
-      log.details.includes('1482') ||
-      log.details.includes('1780')
-    ) {
-      return false;
-    }
-
-    // Drop impossible delta ratios relative to price
-    if (
-      log.deltaAtTrigger !== undefined &&
-      log.priceAtTrigger !== undefined &&
-      log.priceAtTrigger > 0 &&
-      Math.abs(log.deltaAtTrigger) / log.priceAtTrigger > 0.20
-    ) {
-      return false;
-    }
-
-    return true;
-  });
+  const cleanAuditLogs = (auditLogs || []).filter(isValidAuditLogEntry);
 
   // Safe chart metrics (guard against empty candle history)
   const safeHistory: StockHistoricalCandle[] = history && history.length > 0 ? history : [

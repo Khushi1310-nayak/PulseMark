@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { StockTick, MeaningfulChange, SessionSnapshot } from '@pulsemark/shared';
-import { getCleanApiBase } from '../lib/api';
+import { api, getCleanApiBase } from '../lib/api';
 
 export type ConnectionState = 'LIVE' | 'STALE' | 'RECONNECTING' | 'OFFLINE';
 
@@ -22,6 +22,8 @@ export interface MarketStreamData {
   };
 }
 
+const POLL_INTERVAL_MS = 3000;
+
 export function useMarketStream() {
   const [data, setData] = useState<MarketStreamData>({
     ticks: {},
@@ -40,10 +42,11 @@ export function useMarketStream() {
   });
 
   const prevPricesRef = useRef<Record<string, number>>({});
-  const flashTimersRef = useRef<Record<string, any>>({});
+  const flashTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const eventSourceRef = useRef<EventSource | null>(null);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const reconnectAttemptsRef = useRef(0);
-  const reconnectTimeoutRef = useRef<any>(null);
+  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const triggerPriceFlash = useCallback((symbol: string, direction: 'up' | 'down') => {
     setData((prev) => ({
@@ -85,14 +88,13 @@ export function useMarketStream() {
             const dir = t.price > prevPrice ? 'up' : 'down';
             newFlashStates[t.symbol] = dir;
             triggerPriceFlash(t.symbol, dir);
-          } else if (prevPrice === undefined) {
-            // Initial price seed
           }
           prevPricesRef.current[t.symbol] = t.price;
         }
       }
 
-      const connectionState: ConnectionState = feedHealth?.isCircuitBreakerTripped
+      const resolvedHealth = feedHealth;
+      const connectionState: ConnectionState = resolvedHealth?.isCircuitBreakerTripped
         ? 'STALE'
         : 'LIVE';
 
@@ -104,11 +106,21 @@ export function useMarketStream() {
         connectionState,
         lastUpdated: new Date().toISOString(),
         flashStates: { ...prev.flashStates, ...newFlashStates },
-        feedHealth: feedHealth ?? prev.feedHealth,
+        feedHealth: resolvedHealth ?? prev.feedHealth,
       }));
     },
     [triggerPriceFlash]
   );
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const snapshotPayload = await api.getSessionSnapshot();
+      handleIncomingPayload(snapshotPayload);
+    } catch (err) {
+      console.error('Failed to refresh market snapshot:', err);
+      setData((prev) => ({ ...prev, connectionState: 'RECONNECTING' }));
+    }
+  }, [handleIncomingPayload]);
 
   const connectSSE = useCallback(() => {
     if (typeof window === 'undefined') return;
@@ -131,7 +143,7 @@ export function useMarketStream() {
       try {
         const parsed = JSON.parse(event.data);
         handleIncomingPayload(parsed);
-      } catch (err) {
+      } catch {
         // Heartbeat or parse skip
       }
     };
@@ -141,7 +153,6 @@ export function useMarketStream() {
       eventSourceRef.current = null;
       setData((prev) => ({ ...prev, connectionState: 'RECONNECTING' }));
 
-      // Exponential backoff reconnect
       const delay = Math.min(1000 * Math.pow(1.5, reconnectAttemptsRef.current), 10000);
       reconnectAttemptsRef.current += 1;
 
@@ -153,37 +164,41 @@ export function useMarketStream() {
   }, [handleIncomingPayload]);
 
   useEffect(() => {
-    connectSSE();
+    const useExternalApi = process.env.NEXT_PUBLIC_USE_EXTERNAL_API === 'true';
     const flashTimers = flashTimersRef.current;
 
-    return () => {
-      if (eventSourceRef.current) {
-        eventSourceRef.current.close();
-      }
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-      }
-      Object.values(flashTimers).forEach((t) => {
-        if (t) clearTimeout(t as any);
-      });
-    };
-  }, [connectSSE]);
+    if (useExternalApi) {
+      refreshSession();
+      connectSSE();
+    } else {
+      refreshSession();
 
-  const refreshSession = useCallback(async () => {
-    try {
-      const cleanApiBase = getCleanApiBase();
-      const url = cleanApiBase ? `${cleanApiBase}/api/session/snapshot` : '/api/session/snapshot';
-      const res = await fetch(url);
-      if (res.ok) {
-        const json = await res.json();
-        if (json.data) {
-          handleIncomingPayload(json.data);
+      pollIntervalRef.current = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        refreshSession();
+      }, POLL_INTERVAL_MS);
+
+      const handleVisibilityChange = () => {
+        if (typeof document !== 'undefined' && !document.hidden) {
+          refreshSession();
         }
-      }
-    } catch (err) {
-      console.error('Failed to refresh session:', err);
+      };
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+
+      return () => {
+        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        Object.values(flashTimers).forEach((t) => clearTimeout(t));
+      };
     }
-  }, [handleIncomingPayload]);
+
+    return () => {
+      if (eventSourceRef.current) eventSourceRef.current.close();
+      if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      Object.values(flashTimers).forEach((t) => clearTimeout(t));
+    };
+  }, [connectSSE, refreshSession]);
 
   const applyImmediateState = useCallback(
     (payload: any) => {
