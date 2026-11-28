@@ -3,16 +3,16 @@
 **Product Name:** PulseMark  
 **Tagline:** Smart Market Watchlist & Event-Driven Temporal Change Engine  
 **Repository:** [https://github.com/Khushi1310-nayak/PulseMark.git](https://github.com/Khushi1310-nayak/PulseMark.git)  
-**Version:** 1.0.0 (Production-Ready)  
+**Version:** 1.0.0 (Current Implementation Reference)  
 **Target Markets:** Indian Equities (NSE), Quantitative Traders, Active Market Participants  
 
 ---
 
 ## 1. Executive Summary & 100-Word Pitch
 
-> Standard stock watchlists act as dumb tabular spreadsheets: dumping raw green/red daily numbers that force traders to mentally remember where an equity stood hours or days ago. **PulseMark** replaces visual scanning with an **Event-Driven Change Engine**. When a user returns after minutes, hours, or days, PulseMark computes multi-dimensional deltas against the exact snapshot of their prior session ($T_0$), scores anomalies across price trajectory, volume compression/spikes, range breaches, and VWAP deviation, and instantly groups items into an actionable **Attention Desk** vs. normal trading.
+> Standard stock watchlists show daily changes but do not preserve the user's own comparison point. **PulseMark** compares Yahoo Finance quote data with a saved session baseline ($T_0$), scores price movement, volume, range, VWAP, and available spread signals, and groups notable changes into an **Attention Desk**.
 
-PulseMark transforms static watchlist monitoring into an intelligent, proactive surveillance terminal. It eliminates cognitive fatigue by surfacing only meaningful changes that occurred during the user's absence, powered by real-time Server-Sent Events (SSE), a 3-tier circuit breaker, and a pure functional quantitative scoring engine.
+The default Vercel app is a Next.js application. Its browser polls same-origin API routes about every three seconds while the tab is visible; those routes request quote and chart data from Yahoo Finance. Yahoo is a third-party provider, not a direct NSE/BSE exchange feed, and polling cannot guarantee that the provider publishes a new quote on each request. When the exchange is closed, the latest available provider data may be from an earlier session. The repository also contains an optional Fastify REST/SSE service for dedicated deployments.
 
 ---
 
@@ -38,11 +38,11 @@ PulseMark transforms static watchlist monitoring into an intelligent, proactive 
 
 ### Primary Product Goals
 
-- **Zero Mental Tracking:** Quantify market change relative to the user's last logout/departure timestamp ($T_0$), not an arbitrary midnight clock.
+- **Zero Mental Tracking:** Compare market changes with a saved session snapshot ($T_0$), not only an arbitrary midnight clock.
 - **Instant Attention Surfacing:** Surface equities exhibiting anomalous behavior into an elevated "Attention Desk" with plain-English rationales.
-- **Low-Latency Streaming:** Distribute real-time price updates with sub-millisecond local evaluation and under 50ms server-to-client propagation.
-- **Fail-Safe Operation:** Never crash or display blank screens during external API outages, rate limits, or network dropouts.
-- **Zero-Friction Evaluation:** Boot with zero external database or caching requirements (in-memory Map fallback) while supporting production PostgreSQL and Redis clustering.
+- **Responsive Updates:** Refresh quotes about every three seconds while the browser tab is visible. This is the app polling interval, not a guarantee of upstream quote freshness.
+- **Fallback Behavior:** Show stale cached or synthetic data with feed status when Yahoo Finance requests fail; do not present fallback data as observed market quotes.
+- **Zero-Friction Evaluation:** Run the default web app without a database or Redis. Watchlists and session state persist in the current browser's `localStorage`; the separate Fastify API can optionally use Redis and Prisma/PostgreSQL.
 
 ---
 
@@ -50,9 +50,9 @@ PulseMark transforms static watchlist monitoring into an intelligent, proactive 
 
 | Persona | Description | Key Need | PulseMark Solution |
 | :--- | :--- | :--- | :--- |
-| **Active Day Trader** | Monitors 10–20 high-beta Indian equities (Nifty 50) throughout market hours. | Needs immediate awareness of sudden intraday volume surges or VWAP breaks. | Attention Desk ranks anomalies with live price flashes and clear trigger chips. |
-| **Session Returner** | Steps away from terminal for meetings, lunch, or client calls (15m to 4h). | Wants to know exactly what moved and why while they were away. | Session Tracker commits $T_0$ snapshot; on return, computes multi-factor delta against $T_0$. |
-| **Swing Investor** | Checks terminal once or twice a day or across multi-day weekends. | Needs macro delta tracking across daily session boundaries without clutter. | Time Travel & Session Baseline diffing maintains historical benchmark anchors. |
+| **Active Day Trader** | Monitors 10–20 high-beta Indian equities (Nifty 50) throughout market hours. | Needs awareness of intraday volume changes or VWAP breaks. | Attention Desk ranks quote-based anomalies and shows trigger chips; quote freshness depends on Yahoo Finance. |
+| **Session Returner** | Steps away from terminal for meetings, lunch, or client calls (15m to 4h). | Wants to compare current quotes with a prior point. | Browser-local session snapshot ($T_0$) is compared with the latest returned quotes. |
+| **Swing Investor** | Checks terminal once or twice a day or across multi-day weekends. | Needs a comparison across daily sessions without clutter. | Time Travel uses available Yahoo historical bars and may use generated fallback values when history is missing. |
 | **Quantitative Evaluator** | Reviews system heuristics, architecture, and resilience under extreme market stress. | Needs interactive parameter tuning and chaos injection to verify edge cases. | `/docs` Heuristic Playground & Evaluator Chaos Drawer (`?demo=evaluator`). |
 
 ---
@@ -61,7 +61,9 @@ PulseMark transforms static watchlist monitoring into an intelligent, proactive 
 
 ### 5.1 Temporal Session Baseline ($T_0$)
 
-When a user logs in, PulseMark identifies their previous session snapshot ($T_0$). If no prior session exists (or upon manual reset), $T_0$ defaults to the stock's market opening price and initial volume. When the user leaves, hides the browser tab, or logs out, `navigator.sendBeacon` automatically records an atomic exit snapshot containing:
+In the default web app, PulseMark stores the session snapshot ($T_0$) in the current browser's `localStorage`. If no prior snapshot exists, it creates an opening baseline from available quote data. On `beforeunload`, the latest known ticks are committed locally. This does not sync across browsers or devices, and the default web app does not submit the snapshot to a server using `sendBeacon`.
+
+The optional Fastify external API mode can send a best-effort exit snapshot using `navigator.sendBeacon`. Browser unload delivery is not guaranteed. A snapshot contains:
 
 - Baseline Price ($P_{T_0}$)
 - Cumulative Volume ($V_{T_0}$)
@@ -70,89 +72,99 @@ When a user logs in, PulseMark identifies their previous session snapshot ($T_0$
 
 ### 5.2 Multi-Factor Anomaly Scoring Algorithm
 
-Every incoming market tick is evaluated through a deterministic scoring function across four orthogonal dimensions:
+Every quote is evaluated by the deterministic shared scoring function across price, volume, range, VWAP, and spread signals. Sensitivity thresholds are configurable; the values below describe the default evaluator configuration.
 
-$$\text{Composite Score} = \min\left(100, S_{\text{price}} + S_{\text{volume}} + S_{\text{range}} + S_{\text{vwap}}\right)$$
+$$\text{Composite Score} = \min\left(100, S_{\text{price}} + S_{\text{volume}} + S_{\text{range}} + S_{\text{vwap}} + S_{\text{spread}}\right)$$
 
 #### Factor 1: Price Delta vs. Session Baseline (Price Delta, Max 45 pts)
 
 $$\Delta P_{\text{percent}} = \left|\frac{P_{\text{current}} - P_{T_0}}{P_{T_0}}\right| \times 100$$
 
-- **Delta $\ge +3.0\%$:** +45 pts (Critical flash movement)
-- **Delta $\ge +1.5\%$:** +30 pts (Substantial shift)
-- **Delta $\ge +0.8\%$:** +15 pts (Moderate drift)
-- **Delta $< +0.8\%$:** 0 pts
+- **Absolute delta $\ge 3.0\%$:** +45 pts (Critical movement)
+- **Absolute delta $\ge 1.5\%$ and $< 3.0\%$:** +30 pts (High-severity shift)
+- **Absolute delta $< 1.5\%$:** 0 pts
 
-#### Factor 2: Volume Surge vs. 30-Day Trailing Baseline (Volume Ratio, Max 30 pts)
+#### Factor 2: Volume Surge vs. Yahoo Average Volume (Volume Ratio, Max 35 pts)
 
-$$\text{Ratio}_{\text{vol}} = \frac{V_{\text{current}}}{\bar{V}_{\text{baseline}}}$$
+$$\text{Ratio}_{\text{vol}} = \frac{V_{\text{current}}}{\bar{V}_{\text{Yahoo average daily volume}}}$$
 
-- **Ratio $\ge 3.0\times$:** +30 pts (Aggressive institutional presence)
-- **Ratio $\ge 2.0\times$:** +20 pts (Elevated trading activity)
-- **Ratio $\ge 1.5\times$:** +10 pts (Above-average participation)
+- **Ratio $\ge 3.0\times$:** +35 pts (Critical volume spike)
+- **Ratio $\ge 2.0\times$ and $< 3.0\times$:** +25 pts (High volume spike)
+- **Ratio $< 0.4\times$ with nonzero volume:** +10 pts (Volume compression)
 
-#### Factor 3: Intraday Session Range Breach (Range Breach, Max 15 pts)
+The web feed uses Yahoo Finance's returned average daily volume field (three-month average when supplied); it does not calculate a 30-day intraday volume profile.
 
-- **High Breakout ($P_{\text{current}} > \text{DayHigh}_{T_0}$):** +15 pts (Resistance pierced)
-- **Low Breakdown ($P_{\text{current}} < \text{DayLow}_{T_0}$):** +15 pts (Support breached)
+#### Factor 3: Session and 52-Week Range Signals
 
-#### Factor 4: VWAP Divergence (VWAP Divergence, Max 10 pts)
+- **Price above the benchmark day high:** +25 pts (Resistance breakout)
+- **Price below the benchmark day low:** +30 pts (Support breakdown)
+- **Within 0.5% of the 52-week high:** +15 pts
+- **Within 0.5% of the 52-week low:** +20 pts
+
+#### Factor 4: VWAP Divergence (VWAP Divergence, Max 15 pts)
 
 $$\text{Div}_{\text{vwap}} = \left|\frac{P_{\text{current}} - \text{VWAP}}{\text{VWAP}}\right| \times 100$$
 
-- **Divergence $\ge 1.5\%$:** +10 pts (Intraday price unanchored from mean)
+- **Absolute divergence $\ge 1.8\%$ at default sensitivity:** +15 pts. The threshold is 1.5 times the default 1.2% sensitivity setting.
+
+In the web app, VWAP is calculated from available Yahoo 5-minute bars using typical price weighted by bar volume; it is not a separate exchange VWAP response field.
+
+#### Factor 5: Bid/Ask Spread (Max 10 pts)
+
+- **Spread below 4 basis points:** +5 pts (spread narrowing)
+- **Spread above 30 basis points:** +10 pts (spread widening)
+- **Bid or ask unavailable:** No spread signal is scored. The web feed does not infer a spread when Yahoo omits either quote.
 
 #### Decision Rule
 
-An equity is automatically elevated to the **Attention Desk** if:
+An equity is automatically elevated to the **Attention Desk** if its score reaches the configured threshold, or it has a critical-severity reason:
 
-$$\text{Composite Score} \ge 35$$
+$$\text{Composite Score} \ge 35 \quad \text{or} \quad \exists r: r.\text{severity} = \text{critical}$$
 
 ---
 
 ## 6. System Architecture & Component Breakdown
 
-PulseMark is architected as an event-driven monorepo with clean separation between shared mathematical contracts, a high-throughput Fastify ingestion distributor, and a dynamic Next.js 14 presentation layer:
+PulseMark is a monorepo with shared evaluation logic, a Next.js app and API routes as the default Vercel deployment, and an optional Fastify REST/SSE service for dedicated deployments:
 
 ```mermaid
 graph TD
-    subgraph Tier1_Ingestion ["Tier 1: Market Ingestion"]
-        Yahoo["NSE Live Feed (Yahoo Finance 2)"]
-        Synthetic["Synthetic Indian Equities Mock"]
-        RedisCache["Redis Stale Snapshot Cache"]
-        Breaker["3-Tier Circuit Breaker Guard"]
-        Yahoo --> Breaker
-        RedisCache -. Fallback .-> Breaker
-        Synthetic -. Failover .-> Breaker
+    subgraph MarketData ["Third-Party Market Data"]
+        Yahoo["Yahoo Finance Quotes, Search, and Chart Bars"]
     end
 
-    subgraph Tier2_Fastify ["Tier 2: Backend API & Distributor"]
-        Fastify["Fastify 4.x Engine (:3001)"]
-        Store["Hybrid Store (Prisma PG / In-Memory Map)"]
-        EvaluatorService["Delta & Evaluation Service"]
-        SSEStream["SSE Endpoint (/api/stream/ticks)"]
-        BeaconParser["Custom text/plain Beacon Parser"]
-        
-        Breaker --> Fastify
-        Fastify --> EvaluatorService
-        EvaluatorService <--> Store
-        Fastify --> SSEStream
-        Fastify --> BeaconParser
+    subgraph DefaultWeb ["Default Next.js App (Vercel)"]
+        Routes["Next.js API Routes"]
+        Cache["Per-Instance Quote and Chart Cache"]
+        Fallback["Stale Cache or Marked Synthetic Fallback"]
+        Yahoo --> Routes --> Cache
+        Cache -. Provider failure .-> Fallback
     end
 
-    subgraph Tier3_NextWeb ["Tier 3: Client Change Engine (:3000)"]
+    subgraph Client ["Browser UI"]
         Next["Next.js 14 App Router"]
-        Hooks["useMarketStream + useSessionTracker"]
+        Hooks["useMarketStream: visible-tab 3s polling"]
+        LocalStore["localStorage: watchlists, T0, settings, audit"]
+        Evaluator["Shared Anomaly Evaluator"]
         AttentionDeskUI["Attention Desk (Framer Motion)"]
         WatchlistUI["Watchlist Table (Micro-Flashes)"]
         DeepDiveUI["Asset Deep Dive (/stock/[symbol])"]
         DocsPlayground["Heuristic Playground (/docs)"]
-        
-        SSEStream -- "Unidirectional Stream (HTTP/2)" --> Hooks
-        Hooks --> AttentionDeskUI
-        Hooks --> WatchlistUI
+        Routes --> Hooks
+        Fallback --> Hooks
+        Hooks --> Evaluator --> AttentionDeskUI
+        Evaluator --> WatchlistUI
+        Evaluator <--> LocalStore
         Next --> DeepDiveUI
         Next --> DocsPlayground
+    end
+
+    subgraph OptionalAPI ["Optional Fastify Service"]
+        Fastify["Fastify REST API and SSE"]
+        FastifyStore["In-Memory Store; Optional Redis / Prisma"]
+        Fastify --> FastifyStore
+        Fastify --> Yahoo
+        Hooks -. Optional external API mode .-> Fastify
     end
 ```
 
@@ -166,54 +178,54 @@ graph TD
 - **Pure Functional Evaluator:** Fully deterministic `evaluateStockAnomaly()` function that executes without DOM or Node dependencies, ensuring identical scoring on client and server.
 - **Sensitivity Thresholds:** Configurable thresholds supporting User, Aggressive, Moderate, and Conservative profiles.
 
-### 7.2 High-Throughput API (`@pulsemark/api`)
+### 7.2 Optional Fastify API (`@pulsemark/api`)
 
-- **Fastify 4.x Server:** Low-overhead Node.js server binding to `0.0.0.0:3001` with optimized JSON serialization and CORS headers.
-- **3-Tier Feed Ingestion Service:**
-  1. *Primary:* Yahoo Finance real-time quote batching for Indian NSE equities (`TATAMOTORS`, `INFY`, `TCS`, `RELIANCE`, etc.).
-  2. *Secondary:* Redis stale cache failover with `isStale: true` indicators and automatic reconnect loops.
-  3. *Tertiary:* Synthetic market simulation with Brownian noise for offline testing and evaluation.
-- **Server-Sent Events (SSE) Streaming:** `/api/stream/ticks` emitting unified initial snapshots and real-time delta broadcasts with `X-Accel-Buffering: no` to eliminate proxy buffering lag.
-- **Tab-Close Beacon Parser:** Custom Fastify parser for `text/plain` payloads ensuring `navigator.sendBeacon` reliably records $T_0$ snapshots upon browser exit.
-- **Zero-Config Database Fallback:** Automatic detection of `DATABASE_URL` and `REDIS_URL`. Defaults to high-speed in-memory Maps with zero setup required.
-- **Historical Candlestick Engine:** Fetches 5-minute intraday chart bars from Yahoo Finance with fallback to structured synthetic candles.
+- **Fastify 4.x Server:** Separate Node.js server binding to `0.0.0.0:3001` with REST, CORS, and SSE routes. It is not required by the default Vercel deployment.
+- **Yahoo Quote Feed and Fallbacks:** Fetches Yahoo Finance quotes; can use Redis stale snapshots when configured, in-memory last-known ticks, and synthetic market data when no cache is available.
+- **Server-Sent Events (SSE):** `/api/stream/ticks` broadcasts snapshots and updates in optional dedicated-server mode. SSE is not the default web app's update path.
+- **Session Beacon Support:** The optional API accepts session snapshot requests; browser `sendBeacon` delivery is best-effort, not guaranteed.
+- **Optional Persistence:** Uses in-memory storage by default, with Redis and Prisma/PostgreSQL integrations when configured.
+- **Historical Candlestick Engine:** Fetches 5-minute Yahoo Finance chart bars and can return structured synthetic candles when chart data is unavailable.
 
 ### 7.3 Client Change Engine (`@pulsemark/web`)
 
 - **Next.js 14 App Router:** Server-side rendered shell with responsive client-side terminal grid and dark glassmorphic styling (`#070A0F`).
 - **Attention Desk:** Dynamic top deck displaying critical anomaly cards with color-coded severity badges, trigger rationale pills, and price delta statistics.
 - **High-Density Watchlist Matrix:**
-  - Micro-flashing on tick fluctuations (Emerald `#10B981` on uptick, Rose `#F43F5E` on downtick).
-  - SVG sparklines, 52-week range bars, volume surge multipliers, and search/filter inputs.
-  - Tabbed switching across multiple watchlists (Tech, Banking, Auto) with creation/deletion drawers.
+  - Quote-refresh micro-flashes (Emerald `#10B981` on uptick, Rose `#F43F5E` on downtick); the 3-second polling interval does not guarantee upstream data changes.
+  - Yahoo 5-minute close sparklines when chart history is available, 52-week range bars, volume ratios, and search/filter inputs.
+  - Starts with 18 configured NSE equities; Yahoo search can return additional NSE/BSE equity symbols. Watchlists are stored in browser `localStorage`.
 - **Stock Deep-Dive Page (`/stock/[symbol]`):**
-  - Side-by-side comparison matrix: Session Baseline ($T_0$) vs. Live Market ($T_{\text{live}}$).
-  - 40-candle interactive intraday SVG timeline with clickable nodes to inspect historical trigger points.
-  - Fortified with `safeHistory` fallbacks to eliminate `Infinity`/`NaN` rendering bugs.
-  - Comprehensive threshold audit log tracking all past alerts for that symbol.
+  - Side-by-side comparison matrix: browser-local session baseline ($T_0$) vs. latest returned quote.
+  - Interactive canvas chart from Yahoo 5-minute bars when available; synthetic fallback candles can appear when Yahoo history is unavailable.
+  - Safe history handling to avoid invalid chart values.
+  - Browser-local audit history of qualifying anomaly triggers; simulator actions can also create entries.
 - **Interactive Documentation (`/docs`):**
   - **Interactive Anomaly Heuristic Playground:** Real-time multi-factor simulator with live sliders and instant scenario presets (Institutional Squeeze, Flash Breakdown, Quiet Session).
-  - **Architecture & Pipeline Visualizer:** Interactive 4-stage flow canvas with click-to-inspect modal detail cards.
-  - **Architectural Decision Records (ADRs):** Comprehensive technical explanations (SSE vs. WebSockets, In-Memory vs. Database, Beacon vs. WebSocket Exit).
+  - **Architecture & Pipeline Visualizer:** Interactive pipeline canvas with click-to-inspect detail cards; describes polling and optional Fastify/SSE.
+  - **Architectural Decision Records (ADRs):** Technical explanations of streaming, storage, and session behavior.
   - **Data Contracts & Formulas:** Full mathematical specification and JSON payloads.
 - **Evaluator Chaos Studio (`?demo=evaluator`):**
-  - Time travel simulation: Simulate returning to the terminal after 15m, 1h, 4h, 1d, 3d.
+  - Time Travel: Requests historical Yahoo bars for selected elapsed periods, and retains generated fallback baselines for symbols or requests without usable bars.
   - Volatility injection: Trigger artificial $\pm 4\%$ price spikes or $3.5\times$ volume surges.
-  - Network chaos: Force simulated exchange disconnections to prove circuit-breaker behavior.
+  - Network chaos: Apply simulated stale-feed or synthetic states for evaluator scenarios; these do not represent actual exchange outages.
 - **Session Liveness & Footer Telemetry:**
-  - 30-second silent heartbeat loop to keep session benchmarks active.
-  - Live round-trip network ping display (e.g., `Latency: 24ms`) with feed source indicators.
+  - 30-second heartbeat updates session activity; in default mode it touches browser-local state, and in external API mode it calls Fastify.
+  - Round-trip health ping display with feed-source indicators for live, stale, or synthetic responses.
+  - Browser-local watchlists, session baselines, settings, audit history, last ticks, and simulator state; no cross-device synchronization by default.
 
 ---
 
 ## 8. Non-Functional & Production Requirements
 
-1. **Latency & Performance:**
-   - Evaluator execution latency: < 1ms per stock.
-   - SSE client broadcast: Every 2.5 seconds with sub-25ms round-trip delivery.
+1. **Latency & Update Behavior:**
+   - Local evaluator target: < 1ms per stock.
+   - Default web client polls about every 3 seconds while visible. Yahoo Finance controls upstream quote freshness; the polling interval is not a real-time data guarantee.
+   - Optional Fastify SSE mode broadcasts on its server-side feed loop.
 2. **Reliability & Fault Tolerance:**
-   - 100% uptime through 3-tier circuit breaker: if Yahoo Finance rate-limits, server transparently serves cached or simulated data without throwing 500 errors.
-   - Client automatically reconnects with exponential backoff on network disconnects.
+   - On Yahoo Finance quote failures, the web app returns warm in-process cached quotes marked stale, or synthetic fallback data when no cache is available. Fallback state must be distinguishable from a successful provider response.
+   - Optional Fastify mode can use Redis stale cache and synthetic fallback. Neither mode guarantees 100% uptime or uninterrupted upstream market data.
+   - The optional Fastify SSE client reconnects after disconnects; the default web app resumes polling when the tab becomes visible.
 3. **Memory Management:**
    - SSE connections cleanly unsubscribe listeners and clear keep-alive intervals on browser disconnect (`request.raw.on('close')`), preventing memory leaks.
 4. **Environment Normalization:**
@@ -233,5 +245,5 @@ graph TD
 ## 10. Document Sign-Off
 
 - **Product Architect:** Manisa Nayak  
-- **Status:** Approved & Implemented  
-- **Deployment Status:** Zero Compile Errors, Verified Production Bundle  
+- **Status:** Implementation Reference  
+- **Deployment Status:** Default web app uses Vercel/Next.js API routes; Fastify REST/SSE is an optional separate deployment. Yahoo data and fallback availability depend on the provider and runtime.  
