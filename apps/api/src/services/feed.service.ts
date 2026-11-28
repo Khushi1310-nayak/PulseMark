@@ -190,9 +190,12 @@ export class FeedIngestionService {
       const dayLow = Number((q.regularMarketDayLow ?? price).toFixed(2));
       const week52High = Number((q.fiftyTwoWeekHigh ?? price).toFixed(2));
       const week52Low = Number((q.fiftyTwoWeekLow ?? price).toFixed(2));
-      const bidPrice = Number((q.bid ?? price).toFixed(2));
-      const askPrice = Number((q.ask ?? price).toFixed(2));
-      const spread = Number(Math.max(0.05, askPrice - bidPrice).toFixed(2));
+      const bidPrice = q.bid && q.bid > 0 ? Number(q.bid.toFixed(2)) : 0;
+      const askPrice = q.ask && q.ask > 0 ? Number(q.ask.toFixed(2)) : 0;
+      const spread =
+        bidPrice > 0 && askPrice > 0 && askPrice >= bidPrice
+          ? Number((askPrice - bidPrice).toFixed(2))
+          : 0;
       const vwap = Number((price * 0.998).toFixed(2)); // Approx intraday VWAP baseline
 
       // Maintain dynamic sparkline

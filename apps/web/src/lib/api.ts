@@ -56,9 +56,14 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   return json.data !== undefined ? json.data : json;
 }
 
-async function fetchServerQuotes(): Promise<{ ticks: StockTick[]; feedHealth: any }> {
+async function fetchServerQuotes(extraSymbols: string[] = []): Promise<{ ticks: StockTick[]; feedHealth: any }> {
+  const watched = Array.from(new Set([...localStore.getAllWatchedSymbols(), ...extraSymbols]));
+  const query = watched.length > 0 ? `?symbols=${encodeURIComponent(watched.join(','))}` : '';
+
   try {
-    const res = await fetchRawJson<{ success: boolean; data: StockTick[]; feedHealth?: any }>('/api/stocks');
+    const res = await fetchRawJson<{ success: boolean; data: StockTick[]; feedHealth?: any }>(
+      `/api/stocks${query}`
+    );
     const ticks = res.data || [];
     localStore.saveLastTicks(ticks);
     return localStore.applyShocksAndChaos(ticks, res.feedHealth);
@@ -116,9 +121,23 @@ export const api = {
     return localStore.getWatchlists();
   },
 
-  async searchSymbols(): Promise<{ symbol: string; name: string; price: number }[]> {
+  async searchSymbols(query?: string): Promise<{ symbol: string; name: string; price: number }[]> {
     if (useExternalApi) {
       return fetchJson<{ symbol: string; name: string; price: number }[]>('/api/watchlists/search-symbols');
+    }
+    const trimmed = query?.trim() || '';
+    if (trimmed.length >= 2) {
+      try {
+        const res = await fetchRawJson<{
+          success: boolean;
+          data: { symbol: string; name: string; price: number }[];
+        }>(`/api/stocks/search?q=${encodeURIComponent(trimmed)}`);
+        if (res.data && res.data.length > 0) {
+          return res.data;
+        }
+      } catch {
+        // fall through to loaded catalog
+      }
     }
     const { ticks } = await fetchServerQuotes();
     if (ticks.length > 0) {
@@ -156,16 +175,26 @@ export const api = {
     localStore.deleteWatchlist(id);
   },
 
-  async addTicker(watchlistId: string, symbol: string, name?: string): Promise<Watchlist> {
+  async addTicker(watchlistId: string, symbol: string, name?: string, price?: number): Promise<Watchlist> {
     if (useExternalApi) {
       return fetchJson<Watchlist>(`/api/watchlists/${watchlistId}/items`, {
         method: 'POST',
         body: JSON.stringify({ symbol, name }),
       });
     }
-    const cachedTick = localStore.getLastTicks().find((t) => t.symbol === symbol.toUpperCase());
-    const stockName = name || cachedTick?.name || symbol.toUpperCase();
-    const updated = localStore.addTickerToWatchlist(watchlistId, symbol, stockName, cachedTick?.price);
+    const upperSym = symbol.toUpperCase();
+    let cachedTick = localStore.getLastTicks().find((t) => t.symbol === upperSym);
+    if (!cachedTick) {
+      const { ticks } = await fetchServerQuotes([upperSym]);
+      cachedTick = ticks.find((t) => t.symbol === upperSym);
+    }
+    const stockName = name || cachedTick?.name || upperSym;
+    const updated = localStore.addTickerToWatchlist(
+      watchlistId,
+      upperSym,
+      stockName,
+      price ?? cachedTick?.price
+    );
     if (!updated) throw new Error('Watchlist not found');
     return updated;
   },
@@ -363,12 +392,32 @@ export const api = {
     }
 
     const { ticks } = await fetchServerQuotes();
-    const newSnapshot = buildTimeTravelSnapshot(ticks, minutesAgo, 'demo-user-groww', customLabel);
-    localStore.saveSnapshot(newSnapshot);
-    const evaluated = evaluateWithAuditLogging(ticks, newSnapshot, localStore.getSettings());
+    const fallbackSnapshot = buildTimeTravelSnapshot(ticks, minutesAgo, 'demo-user-groww', customLabel);
+
+    try {
+      const watched = localStore.getAllWatchedSymbols();
+      const symParam = watched.length > 0 ? `&symbols=${encodeURIComponent(watched.join(','))}` : '';
+      const res = await fetchRawJson<{
+        success: boolean;
+        data: { prices: Record<string, any>; benchmarkTime: string };
+      }>(`/api/history?minutesAgo=${minutesAgo}${symParam}`);
+
+      if (res?.data?.prices && Object.keys(res.data.prices).length > 0) {
+        fallbackSnapshot.prices = {
+          ...fallbackSnapshot.prices,
+          ...res.data.prices,
+        };
+        fallbackSnapshot.benchmarkTime = res.data.benchmarkTime || fallbackSnapshot.benchmarkTime;
+      }
+    } catch {
+      // Retain computed fallback snapshot if historical fetch fails
+    }
+
+    localStore.saveSnapshot(fallbackSnapshot);
+    const evaluated = evaluateWithAuditLogging(ticks, fallbackSnapshot, localStore.getSettings());
 
     return {
-      snapshot: newSnapshot,
+      snapshot: fallbackSnapshot,
       attentionDesk: evaluated.attentionDesk,
       allEvaluations: evaluated.allEvaluations,
       normalTrading: evaluated.normalTrading,

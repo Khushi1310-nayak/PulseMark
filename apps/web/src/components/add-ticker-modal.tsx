@@ -30,32 +30,76 @@ export function AddTickerModal({
   onTickerAdded,
 }: AddTickerModalProps) {
   const [query, setQuery] = useState('');
-  const [allSymbols, setAllSymbols] = useState<{ symbol: string; name: string; price: number }[]>([]);
+  const [defaultSymbols, setDefaultSymbols] = useState<{ symbol: string; name: string; price: number }[]>([]);
+  const [remoteResults, setRemoteResults] = useState<{ symbol: string; name: string; price: number }[] | null>(null);
+  const [searching, setSearching] = useState(false);
   const [loading, setLoading] = useState(false);
   const [addedSymbols, setAddedSymbols] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (isOpen) {
       setQuery('');
+      setRemoteResults(null);
       setAddedSymbols(new Set(existingSymbols));
       api.searchSymbols()
-        .then((data) => setAllSymbols(data))
+        .then((data) => setDefaultSymbols(data))
         .catch((err) => console.error('Failed to load symbols:', err));
     }
   }, [isOpen, existingSymbols]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setRemoteResults(null);
+      setSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(() => {
+      api.searchSymbols(trimmed)
+        .then((data) => {
+          if (!cancelled) setRemoteResults(data);
+        })
+        .catch(() => {
+          if (!cancelled) setRemoteResults(null);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, isOpen]);
+
   const filtered = useMemo(() => {
-    if (!query.trim()) return allSymbols;
+    if (!query.trim()) return defaultSymbols;
     const q = query.toLowerCase();
-    return allSymbols.filter(
+    const localMatches = defaultSymbols.filter(
       (s) => s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)
     );
-  }, [allSymbols, query]);
+    if (!remoteResults || remoteResults.length === 0) return localMatches;
 
-  const handleAdd = async (symbol: string, name: string) => {
+    const merged = [...localMatches];
+    const seen = new Set(merged.map((m) => m.symbol));
+    for (const r of remoteResults) {
+      if (!seen.has(r.symbol)) {
+        seen.add(r.symbol);
+        merged.push(r);
+      }
+    }
+    return merged;
+  }, [defaultSymbols, remoteResults, query]);
+
+  const handleAdd = async (symbol: string, name: string, price: number) => {
     try {
       setLoading(true);
-      await api.addTicker(watchlistId, symbol, name);
+      await api.addTicker(watchlistId, symbol, name, price);
       setAddedSymbols((prev) => new Set([...Array.from(prev), symbol]));
       onTickerAdded();
     } catch (err) {
@@ -116,9 +160,14 @@ export function AddTickerModal({
 
             {/* Symbol List */}
             <div className="p-3 overflow-y-auto flex-1 divide-y divide-border/60">
+              {searching && (
+                <div className="py-2 px-2 text-[11px] font-mono text-emerald-400">
+                  Searching live NSE/BSE equities...
+                </div>
+              )}
               {filtered.length === 0 ? (
                 <div className="py-8 text-center text-slate-500 text-xs font-mono">
-                  No matching assets found.
+                  {searching ? 'Querying Yahoo Finance...' : 'No matching assets found.'}
                 </div>
               ) : (
                 filtered.map((item) => {
@@ -145,7 +194,7 @@ export function AddTickerModal({
                         ) : (
                           <button
                             disabled={loading}
-                            onClick={() => handleAdd(item.symbol, item.name)}
+                            onClick={() => handleAdd(item.symbol, item.name, item.price)}
                             className="inline-flex items-center gap-1 text-[11px] font-semibold text-white px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 transition-colors"
                           >
                             <Plus className="w-3 h-3" />

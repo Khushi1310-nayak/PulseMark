@@ -211,7 +211,9 @@ export function Footer({ feedSource = 'LIVE_FEED', lastPingMs = 24 }: FooterProp
             <span>•</span>
             <span className="inline-flex items-center gap-1 text-slate-400">
               <span className={`w-1.5 h-1.5 rounded-full ${isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'}`} />
-              <span>SSE Heartbeat: 30s</span>
+              <span>
+                {process.env.NEXT_PUBLIC_USE_EXTERNAL_API === 'true' ? 'SSE Heartbeat: 30s' : 'Live Sync: 3s'}
+              </span>
             </span>
           </div>
         </div>

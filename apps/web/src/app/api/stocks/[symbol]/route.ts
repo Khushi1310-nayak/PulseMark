@@ -9,7 +9,7 @@ export async function GET(
   { params }: { params: { symbol: string } }
 ) {
   const symbol = decodeURIComponent(params.symbol || '').toUpperCase();
-  const { ticks, feedHealth } = await getMarketQuotes();
+  const { ticks, feedHealth } = await getMarketQuotes([symbol]);
   const tick = ticks.find((t) => t.symbol === symbol);
 
   if (!tick) {
@@ -19,7 +19,7 @@ export async function GET(
     );
   }
 
-  const history = await getStockIntradayHistory(symbol, tick.price);
+  const history = await getStockIntradayHistory(symbol);
 
   return NextResponse.json({
     success: true,

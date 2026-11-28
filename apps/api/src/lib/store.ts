@@ -71,49 +71,8 @@ const INITIAL_WATCHLISTS: Watchlist[] = [
   },
 ];
 
-// Initial authentic audit logs showcasing real-time market causes
-const INITIAL_AUDIT_LOGS: Omit<AuditLogEntry, 'id'>[] = [
-  {
-    symbol: 'TATAMOTORS',
-    triggerType: 'VOLUME_SPIKE',
-    title: 'Volume: 2.1x normal',
-    details: 'Heavy commercial vehicle block delivery detected on NSE during morning session.',
-    deltaAtTrigger: 2.40,
-    priceAtTrigger: 458.20,
-    severity: 'high',
-    timestamp: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
-  },
-  {
-    symbol: 'TATAMOTORS',
-    triggerType: 'VWAP_DIVERGENCE',
-    title: 'VWAP Divergence +0.8%',
-    details: 'Price expanded above intraday volume-weighted average price ₹455.70.',
-    deltaAtTrigger: 3.65,
-    priceAtTrigger: 459.35,
-    severity: 'high',
-    timestamp: new Date(Date.now() - 55 * 60 * 1000).toISOString(),
-  },
-  {
-    symbol: 'INFY',
-    triggerType: 'RESISTANCE_BREAKOUT',
-    title: "Broke Day's Resistance",
-    details: 'Price pierced above the morning session high of ₹1,130.00.',
-    deltaAtTrigger: 8.50,
-    priceAtTrigger: 1134.20,
-    severity: 'high',
-    timestamp: new Date(Date.now() - 40 * 60 * 1000).toISOString(),
-  },
-  {
-    symbol: 'RELIANCE',
-    triggerType: 'PRICE_SURGE',
-    title: 'Delta: +₹14.20 (+1.1%) since logout',
-    details: 'Steady energy sector buying momentum since previous session snapshot.',
-    deltaAtTrigger: 14.20,
-    priceAtTrigger: 1324.50,
-    severity: 'high',
-    timestamp: new Date(Date.now() - 90 * 60 * 1000).toISOString(),
-  },
-];
+// Start clean so only genuine detected anomalies are logged
+const INITIAL_AUDIT_LOGS: Omit<AuditLogEntry, 'id'>[] = [];
 
 class MemoryStore {
   public watchlists: Map<string, Watchlist> = new Map();

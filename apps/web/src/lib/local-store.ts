@@ -17,7 +17,7 @@ const STORAGE_KEYS = {
   WATCHLISTS: 'pulsemark:watchlists:v1',
   SNAPSHOT: 'pulsemark:snapshot:v1',
   SETTINGS: 'pulsemark:settings:v1',
-  AUDIT_LOGS: 'pulsemark:audit-logs:v1',
+  AUDIT_LOGS: 'pulsemark:audit-logs:v2',
   SHOCKS: 'pulsemark:shocks:v1',
   CHAOS: 'pulsemark:chaos:v1',
   LAST_TICKS: 'pulsemark:last-ticks:v1',
@@ -64,6 +64,16 @@ function writeStorage<T>(key: string, value: T): void {
 export const localStore = {
   getWatchlists(): Watchlist[] {
     return readStorage<Watchlist[]>(STORAGE_KEYS.WATCHLISTS, createInitialWatchlists);
+  },
+
+  getAllWatchedSymbols(): string[] {
+    const symbols = new Set<string>();
+    for (const wl of this.getWatchlists()) {
+      for (const item of wl.items) {
+        if (item.symbol) symbols.add(item.symbol.toUpperCase());
+      }
+    }
+    return Array.from(symbols);
   },
 
   saveWatchlists(watchlists: Watchlist[]): void {
