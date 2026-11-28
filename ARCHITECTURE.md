@@ -1,125 +1,387 @@
-# PulseMark Architecture
+# 🏛️ PulseMark Architecture & Engineering Guide
 
-This guide describes the current implementation, including the default Vercel deployment and the optional Fastify service. The default live app is a Next.js application: the browser polls Next.js API routes, which fetch public market data from Yahoo Finance. The Fastify/SSE service remains in the repository as an alternate deployment path.
+> **System Architecture, Component Topology, and Engineering Design Decisions**  
+> *A technical guide to PulseMark's Yahoo Finance data flow, session comparisons, anomaly scoring, and fallback behavior.*
 
-## Runtime architecture
+---
+
+## 📑 Table of Contents
+
+1. [High-Level System Architecture](#1-high-level-system-architecture)
+2. [Monorepo Structure & Code Boundaries](#2-monorepo-structure--code-boundaries)
+3. [Data Ingestion & Fallback Paths](#3-data-ingestion--fallback-paths)
+4. [The Event-Driven Anomaly Engine (Mathematical Model)](#4-the-event-driven-anomaly-engine-mathematical-model)
+5. [Multi-Temporal Baseline Architecture (T₀)](#5-multi-temporal-baseline-architecture-t₀)
+6. [Optional Real-Time Streaming Engine: SSE Architecture](#6-optional-real-time-streaming-engine-sse-architecture)
+7. [Client-Side Reactive State & Tick Diffing](#7-client-side-reactive-state--tick-diffing)
+8. [High-Performance Catmull-Rom Canvas Renderer](#8-high-performance-catmull-rom-canvas-renderer)
+9. [Session Lifecycle & Browser Persistence](#9-session-lifecycle--browser-persistence)
+10. [Production Infrastructure & Deployment Topology](#10-production-infrastructure--deployment-topology)
+
+---
+
+## 1. High-Level System Architecture
+
+The default Vercel app uses **Next.js API routes** and visibility-aware browser polling. The browser requests quotes about every three seconds; the server-side Yahoo Finance integration supplies quote and chart data, and the shared evaluator scores changes against browser-local session baselines. The repository also contains a separate **Fastify REST/SSE service** for optional dedicated-server deployments; it is not the default Vercel data path.
 
 ```mermaid
 flowchart TD
-    Browser[Browser: Next.js UI] -->|GET /api/stocks every 3 seconds| WebAPI[Next.js API routes]
-    Browser -->|watchlists, T0, settings, audit| LS[(Browser localStorage)]
-    Browser --> Evaluator[Shared anomaly scoring]
-    Evaluator --> Desk[Attention Desk and stock detail]
+    subgraph External ["Third-Party Market Data"]
+        YF["Yahoo Finance Quotes, Search, and Chart Bars"]
+    end
 
-    WebAPI --> Quotes[/api/stocks/]
-    WebAPI --> Search[/api/stocks/search/]
-    WebAPI --> History[/api/history/]
-    WebAPI --> Detail[/api/stocks/:symbol/]
-    Quotes --> Yahoo[Yahoo Finance]
-    Search --> Yahoo
-    History --> Yahoo
-    Detail --> Yahoo
+    subgraph WebApp ["Default Next.js App and API Routes"]
+        WebAPI["/api/stocks, /api/history, /api/stocks/search"]
+        Cache["Per-Process Quote and Intraday Cache"]
+        Fallback["Stale Cached Quotes or Synthetic Fallback"]
+        YF --> WebAPI --> Cache
+        Cache -. On quote failure .-> Fallback
+    end
 
-    Quotes --> Cache[Per-process quote and intraday caches]
-    Cache -. Yahoo failure .-> Stale[Last cached quotes marked stale]
-    Stale -. no warm cache .-> Mock[Synthetic fallback]
+    subgraph ClientApp ["PulseMark Next.js Browser UI"]
+        useMarketStream["useMarketStream Hook - 3s Visible-Tab Polling"]
+        DiffEngine["Ref-Based Micro Flash Engine - Green and Red Transition"]
+        AttentionDeskUI["Attention Desk - Top Priority Cards"]
+        WatchlistUI["High-Density Watchlist Matrix - 30M Splines and 52W Bars"]
+        CanvasChart["Catmull-Rom Spline Canvas - Retina 2x Normalizer"]
+        LocalStore["Browser localStorage - T0, Watchlists, and Audit Logs"]
 
-    subgraph Optional[Optional dedicated-server mode]
-      Fastify[Fastify REST and SSE API] --> Feed[Yahoo quote feed service]
-      Feed --> Shared[Shared evaluator and in-memory store]
-      Redis[(Optional Redis)] -. optional cache .-> Shared
+        WebAPI -->|JSON quote responses| useMarketStream
+        Fallback --> useMarketStream
+        useMarketStream --> DiffEngine
+        DiffEngine --> AttentionDeskUI
+        DiffEngine --> WatchlistUI
+        useMarketStream --> CanvasChart
+        DiffEngine <--> LocalStore
+    end
+
+    subgraph OptionalAPI ["Optional Fastify Service"]
+        Fastify["Fastify REST and SSE API"]
+        OptionalStore["In-Memory Store; Optional Redis / Prisma"]
+        Fastify --> OptionalStore
     end
 ```
 
-## Data flow in the deployed web app
+---
 
-1. `useMarketStream` calls the session refresh path and refreshes while the browser tab is visible, approximately every three seconds.
-2. The client requests `/api/stocks`, including any symbols in the current browser's watchlists.
-3. `apps/web/src/lib/server/yahoo-feed.ts` maps catalog symbols to Yahoo tickers and calls Yahoo Finance for quotes. New symbols are resolved to `.NS` by default; explicit `.NS` and `.BO` suffixes are retained.
-4. The feed requests Yahoo 5-minute chart bars for intraday data. It calculates volume-weighted average price from typical price `(high + low + close) / 3` weighted by bar volume, and uses chart closes for candle data and sparklines. Intraday results are cached for about 60 seconds; quote results for about 2.5 seconds within the server process.
-5. The API returns ticks and feed-health metadata. The client applies local simulator state, creates or loads its browser-local session snapshot, and runs the shared anomaly evaluator.
-6. The UI displays quote source and stale state, deltas from the selected baseline, and anomaly explanations.
+## 2. Monorepo Structure & Code Boundaries
 
-The polling interval and local quote cache are application behavior, not a promise that Yahoo publishes a new quote every three seconds.
-
-## Market-data semantics and limits
-
-### Yahoo Finance is the upstream provider
-
-The app uses `yahoo-finance2` for quote, chart, and search requests. It is not connected directly to an NSE/BSE exchange feed. Yahoo response fields may be delayed, cached, incomplete, or unavailable. When the exchange is closed, the latest returned price is generally from the most recent available session. This project does not guarantee exchange-grade real-time delivery or execution prices.
-
-The default catalog is 18 configured NSE equities in `packages/shared/src/catalog.ts`. Search calls Yahoo Finance, filters results for Indian equity tickers with `.NS` or `.BO` suffixes, and requests their quote prices before returning results. The user can add a discovered result to a browser-local watchlist; the app then requests its quote like other watched symbols.
-
-### Fields derived or unavailable
-
-- Price, previous close, day change, volume, day high/low, and 52-week range are sourced from Yahoo quote responses.
-- Session VWAP and candle VWAP values are calculated from Yahoo intraday bars. They are not separately supplied exchange VWAP values.
-- Intraday chart history and initial sparkline points come from Yahoo 5-minute chart bars when available.
-- Bid and ask are passed through only when Yahoo supplies positive values. When either is missing, spread is reported as zero/unavailable; the evaluator should not infer spread compression from missing quotes.
-- The `avgVolume30d`/volume ratio fields depend on Yahoo's returned average-volume field and are contextual indicators, not a reconstructed 30-day intraday-volume model.
-
-### Fallbacks and simulated data
-
-`getMarketQuotes` uses a short-lived in-process cache for quotes. On an upstream quote failure, it returns a warm cache marked stale when one exists. With no warm cache, it returns generated synthetic fallback ticks and marks the feed source as `SYNTHETIC_MOCK_FEED`. Intraday history can also fall back to generated candles if Yahoo returns no usable chart data. The browser has a fallback path if the API itself cannot be reached; that path uses cached browser ticks when present and otherwise shared synthetic fixtures.
-
-The evaluator's shock and network-chaos controls intentionally generate hypothetical values and failure states. These are test data, not exchange observations. Audit records can therefore reflect live-observed triggers or simulator-triggered events; inspect the source/context before interpreting a simulator session as market history.
-
-## Time Travel
-
-The web history route (`/api/history`) requests Yahoo chart data per symbol and picks a bar at or before the target historical time. It uses 5-minute bars for periods under one day and daily bars for one day or longer, then returns the bar-derived benchmark values and actual selected benchmark timestamp. Since bars exist only during trading sessions and provider retention varies, the selected point may not represent the exact requested wall-clock time. If a symbol has no returned bars, it may have no historical benchmark for that request. Time Travel is therefore based on available historical bars, not a synthetic mathematical price curve when real bars are returned.
-
-The separate optional Fastify API includes its own simulation service. Its time-travel behavior should not be assumed to use the same Yahoo historical-route path as the default Next.js app.
-
-## Anomaly evaluation
-
-Shared domain code in `packages/shared` evaluates quote ticks against a `SessionSnapshot`. Signals include price movement from the baseline, volume ratio, day-range breaches, VWAP deviation, and spread conditions when usable bid/ask data exists. The evaluator produces a score, severity/reasons, and the Attention Desk selection. The same shared logic is used by the app and simulator UI, helping keep display and evaluation rules aligned.
-
-An anomaly is an application heuristic. It is not an exchange alert, prediction, or trading recommendation. A fallback tick or simulator shock can produce a valid evaluator result that does not describe an actual market move.
-
-## Persistence and caching
-
-### Browser-local state
-
-In the default web mode, `apps/web/src/lib/local-store.ts` uses `localStorage` for watchlists, the session baseline (`T0`), preferences, last ticks, audit logs, active shocks, and chaos settings. This persists across reloads in the same browser profile, but does not synchronize between devices or users. A newly added stock is benchmarked at its current known quote when available.
-
-### Server-side quote cache
-
-The Next.js Yahoo feed keeps short-lived quote and intraday caches in process memory. These caches are ephemeral, may be isolated by serverless instance, and do not form a durable or globally shared cache. Despite legacy health labels and simulator wording, the default Vercel quote cache is not Redis.
-
-### Optional Fastify storage
-
-`apps/api` contains the separate Fastify service, REST endpoints, an SSE tick route, and in-memory store abstractions. Redis support is optional in that service. PostgreSQL/Prisma configuration exists in the repository but is not required by the default Next.js application. The existence of these optional integrations does not mean the live Vercel app uses a shared database or Redis.
-
-## HTTP endpoints in the Next.js app
-
-| Route | Purpose |
-| --- | --- |
-| `GET /api/stocks?symbols=...` | Catalog plus requested symbols; Yahoo quotes and feed-health metadata |
-| `GET /api/stocks/search?q=...` | Search Yahoo for NSE/BSE equities and enrich with returned quote prices |
-| `GET /api/stocks/:symbol` | Stock detail response, including quote and intraday history |
-| `GET /api/history?minutesAgo=...&symbols=...` | Historical bar-derived baselines for Time Travel |
-| `GET /api/health` | Feed and app health information |
-
-Watchlists, session snapshots, anomaly settings, and simulation actions are primarily handled in the browser in default mode. The optional Fastify API exposes its own REST and SSE routes; it is separately configured.
-
-## Repository boundaries
+PulseMark uses **NPM Workspaces** to separate shared domain logic, the default Next.js application, and the optional Fastify API.
 
 ```text
-packages/shared/     Common data types, ticker catalog, evaluator, and synthetic fixtures
-apps/web/            Next.js UI, Next.js API routes, Yahoo feed, browser storage
-apps/api/            Optional Fastify service, REST/SSE routes, and server-side store
+PulseMark/
+├── packages/
+│   └── shared/                  # Zero-dependency, pure isomorphic domain logic
+│       ├── src/
+│       │   ├── types.ts         # Canonical data models (StockTick, SessionSnapshot, etc.)
+│       │   ├── evaluator.ts     # Pure mathematical anomaly scoring engine
+│       │   └── index.ts         # Unified package entrypoint
+│       └── test-evaluator.ts    # Unit tests for anomaly evaluation logic
+│
+├── apps/
+│   ├── api/                     # Optional Fastify 4.x REST and SSE server
+│   │   ├── src/
+│   │   │   ├── services/
+│   │   │   │   ├── feed.service.ts   # Yahoo quote ingestion and fallback handling
+│   │   │   │   ├── delta.service.ts  # T0 benchmark calculations & time travel
+│   │   │   │   └── mock.service.ts   # Brownian motion simulation engine
+│   │   │   ├── routes/          # REST & SSE route handlers
+│   │   │   ├── lib/             # Store abstractions (Prisma, Redis, Memory)
+│   │   │   └── server.ts        # Server bootstrap & CORS configuration
+│   │   └── test-suite.ts        # 18-equity NSE quote audit & integration tests
+│   │
+│   └── web/                     # Next.js 14 App Router terminal interface and API
+│       ├── src/
+│       │   ├── app/             # Pages and Next.js API routes
+│       │   ├── components/      # UI components (Attention Desk, Canvas Chart, etc.)
+│       │   ├── hooks/           # Polling and session hooks
+│       │   └── lib/             # Server integration and browser localStorage
+│       │       ├── server/      # Yahoo Finance integration and per-process cache
+│       │       └── local-store.ts # Browser persistence
+│       └── tailwind.config.ts   # Custom dark terminal design tokens
 ```
 
-`@pulsemark/shared` contains the core stock/session types and anomaly logic consumed by both apps. Yahoo integration is kept in server-side code under `apps/web/src/lib/server` so provider calls and API keys (if later added) do not belong in browser bundles.
+### Architectural Contract: Pure Core Isolation
+- **`@pulsemark/shared`** has **zero external runtime dependencies**. It imports neither React nor Fastify nor Node APIs.
+- The same anomaly scoring function (`evaluateStockAnomaly`) is used by the **optional Fastify API** and inside the **documentation playground (`/docs`)** to power client-side simulations.
+- This eliminates logic drift between backend calculations and frontend visualizers.
 
-## Optional Fastify SSE deployment
+---
 
-When `NEXT_PUBLIC_USE_EXTERNAL_API=true` and `NEXT_PUBLIC_API_URL` is configured, the web client can use the Fastify service for API requests and SSE streaming. That mode uses `apps/api` routes and feed-service behavior, which are distinct from the deployed Vercel default. It should be configured and verified separately; this document does not imply that Vercel is proxying to a VM or that the production app is currently using SSE.
+## 3. Data Ingestion & Fallback Paths
 
-## Operational guidance
+The default Next.js feed keeps the dashboard available when Yahoo Finance is unavailable. Its quote cache is process-local; it is not Redis and is not shared between Vercel instances.
 
-- Treat feed-health source and stale indicators as part of the displayed data, especially after upstream errors.
-- Treat Yahoo quote timestamps and chart-bar timestamps as provider data times; the API response timestamp alone is not proof of a fresh exchange update.
-- Do not use simulator mode for market reporting.
-- Expect caches and browser state to be instance/browser-local in default mode.
-- Network availability, Yahoo throttling, symbol support, and exchange hours affect data availability.
+```mermaid
+flowchart TD
+    Yahoo["Yahoo Finance quote request"] --> Success{"Valid quote response?"}
+    Success -->|Yes| Fresh["Return quote; refresh instance-local cache"]
+    Success -->|No| Warm{"Warm cached quote available?"}
+    Warm -->|Yes| Stale["Return cached quote marked stale"]
+    Warm -->|No| Synthetic["Return synthetic fallback marked simulated"]
+```
+
+### Fallback Paths:
+1. **Primary - Yahoo Finance:** The Next.js feed requests quote data for the 18-symbol default catalog plus any requested watchlist symbols. Yahoo Finance is a third-party data provider, not a direct NSE/BSE exchange connection. Quotes may be delayed, cached, incomplete, or unavailable.
+2. **Warm quote cache:** On quote-request failure, the server returns available cached quotes with stale metadata. The cache lives in process memory, so it may not be shared between serverless instances and disappears when an instance is recycled.
+3. **Synthetic fallback:** If there is no warm cache, shared generated market data is returned and the feed source is marked `SYNTHETIC_MOCK_FEED`. Intraday chart history can also use generated fallback candles when Yahoo returns no usable bars.
+
+The optional Fastify service has a separate feed/cache implementation and can use Redis when configured. Its Redis fallback behavior does not describe the default Vercel app.
+
+For the Next.js feed, successful quote responses are cached for about 2.5 seconds and intraday chart data for about 60 seconds within an instance. These short-lived caches reduce repeated Yahoo requests; they are not a durable or globally shared market-data store.
+
+---
+
+## 4. The Event-Driven Anomaly Engine (Mathematical Model)
+
+Unlike standard watchlists that show only simple 24-hour percentage changes ($P_t - P_{\text{prevClose}}$), PulseMark computes a **multi-dimensional composite score** benchmarked against your prior session state ($T_0$).
+
+$$\text{Anomaly Score} = \min\left(100, \sum_{i=1}^{5} w_i \cdot \phi_i\right)$$
+
+```mermaid
+flowchart TD
+    Tick["Live Quote (T_now)"]
+    T0["Session Baseline (T0)"]
+
+    subgraph Dimensions ["5 Anomaly Evaluator Dimensions"]
+        D1["φ_price: Price Shift vs T0 (|ΔP| ≥ 1.5% to 3.0%)"]
+        D2["φ_vol: Volume Surge Multiplier (V_ratio ≥ 2.0x to 3.5x)"]
+        D3["φ_range: Session Range Breach (Support / Resistance)"]
+        D4["φ_vwap: Intraday VWAP Divergence (|ΔVWAP| ≥ 1.2%)"]
+        D5["φ_spread: Order Book Spread Compression / Widening"]
+    end
+
+    Tick --> Dimensions
+    T0 --> Dimensions
+
+    Dimensions --> Sum["Composite Anomaly Score (0 to 100)"]
+
+    Sum --> Check{"Score ≥ 35 OR Critical Reason?"}
+    Check -->|YES| AttentionDesk["🔥 Attention Desk (Priority Deck Promotion)"]
+    Check -->|NO| NormalTrading["📋 Normal Trading (Standard Watchlist View)"]
+```
+
+### Dimension Details:
+- **Price Shift ($\phi_{\text{price}}$):** Detects sudden dislocations between what the trader last saw and where the equity is currently trading.
+- **Volume Spike ($\phi_{\text{vol}}$):** Uses Yahoo's returned volume and average daily volume fields to form a ratio. The quote provider's average is a three-month field when supplied, not a locally calculated 30-day intraday profile.
+- **Range Breakout/Breakdown ($\phi_{\text{range}}$):** Detects when an asset breaks outside the session day high (resistance) or day low (support).
+- **VWAP Divergence ($\phi_{\text{vwap}}$):** Compares the quote with VWAP calculated from available Yahoo 5-minute bars using typical price weighted by bar volume.
+- **Spread Conditions ($\phi_{\text{spread}}$):** Evaluated only when positive bid and ask values are available. Yahoo may omit these fields for NSE quotes; missing values are treated as unavailable rather than replaced with a synthetic spread.
+
+---
+
+## 5. Multi-Temporal Baseline Architecture (T₀)
+
+A key part of PulseMark is the **Session Reference Anchor ($T_0$)**, saved in the current browser's local storage in default web mode.
+
+### How $T_0$ Decouples from Midnight (00:00 AM)
+Traditional brokers calculate percentage change from yesterday's closing price at 3:30 PM. But if a trader logged in at 11:00 AM, stepped away, and returned at 2:00 PM, yesterday's close is irrelevant. What matters is: **"What changed during the 3 hours I was away?"**
+
+```mermaid
+flowchart TD
+    subgraph TraditionalBroker ["Traditional Broker 24H Daily Clock"]
+        direction TB
+        TPrev["Yesterday 3:30 PM Close"]
+        TNowOld["Current Market Time"]
+        TPrev -->|Fixed Midnight Baseline| TNowOld
+        NoteOld["Fails to show what happened while you were away!"]
+    end
+
+    subgraph PulseMarkAnchor ["PulseMark Session Reference Baseline (T0)"]
+        direction TB
+        TDepart["Session Snapshot Saved (T0)"]
+        AwayDesk["Time Between Saved Snapshot and Next Quote"]
+        TReturn["User Returns to Desk (T_now)"]
+        TDepart --> AwayDesk --> TReturn
+        TReturn -->|Delta vs saved T0| IsolatedShift["Highlights Changes Since the Saved Baseline"]
+    end
+```
+
+### Handling Mid-Session Additions (Edge-Case Protection)
+If a user adds a new ticker to their watchlist at 1:00 PM while their session baseline was anchored earlier:
+- **The Problem:** The stock might have moved 4% between 9:15 AM and 1:00 PM, causing the engine to falsely flag a critical anomaly the second it is added.
+- **The Architectural Fix:** When a ticker is added, the app anchors its $T_0$ to the current quote supplied to the add operation when available. This avoids comparing a newly added stock against a baseline from before it was watched.
+
+### Historical Time Travel
+The default web app requests historical Yahoo chart bars through `/api/history`. It uses 5-minute bars for periods shorter than one day and daily bars for one day or longer. The selected benchmark is the nearest available bar at or before the target point, so it can differ from the requested wall-clock time, especially outside exchange hours. The client starts with a generated fallback baseline and overlays returned historical bars; when history is missing or the request fails, the result can contain synthetic values for those symbols.
+
+---
+
+## 6. Optional Real-Time Streaming Engine: SSE Architecture
+
+The default Vercel application does **not** use SSE; the browser polls its Next.js API routes about every three seconds while the tab is visible. The repository's optional Fastify API provides an SSE route for a dedicated-server setup when external API mode is configured.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Browser as Trader Browser
+    participant Fastify as Optional Fastify API
+    participant Feed as Fastify Feed Service
+
+    Browser->>Fastify: GET /api/stream/ticks (Accept: text/event-stream)
+    Fastify-->>Browser: 200 OK (text/event-stream)
+    Fastify-->>Browser: Initial snapshot
+    
+    loop Every 2.5 Seconds
+        Feed->>Fastify: Yahoo quote batch
+        Fastify->>Fastify: Evaluate Anomalies against Active T0
+        Fastify-->>Browser: Tick batch (ticks, evaluations, and feed health)
+    end
+
+    loop Every 30 Seconds
+        Browser->>Fastify: POST /api/session/heartbeat
+        Fastify-->>Browser: 200 OK (Keep-Alive Timestamp Renewed)
+    end
+```
+
+### Architectural Decision Record (ADR): Polling by Default; SSE is Optional
+- **Default Vercel path:** Visibility-aware 3-second polling of the Next.js API routes keeps the deployed web app self-contained and avoids requiring a separate streaming service.
+- **Optional Fastify path:** SSE supports one-way tick delivery when a dedicated Fastify API is deployed and the frontend is explicitly configured to use it.
+- **Provider freshness:** Neither polling nor SSE controls how often Yahoo Finance updates its upstream quote data.
+- **Reconnection:** In external API mode, the browser `EventSource` reconnects after an SSE connection error; ordinary web mode resumes polling when the tab becomes visible.
+- **Commands and persistence:** The Fastify REST endpoints handle commands in that optional mode. The default web app keeps user state in browser `localStorage`.
+
+---
+
+## 7. Client-Side Reactive State & Tick Diffing
+
+To render micro-animations (green/red flashing) without triggering massive React component re-renders across the entire watchlist, PulseMark implements **Ref-Based Tick Diffing**:
+
+```typescript
+// use-market-stream.ts
+const prevPricesRef = useRef<Record<string, number>>({});
+
+// When tick arrives:
+if (prevPrice !== undefined && prevPrice !== t.price) {
+  const dir = t.price > prevPrice ? 'up' : 'down';
+  triggerPriceFlash(t.symbol, dir); // 500ms CSS transition
+}
+prevPricesRef.current[t.symbol] = t.price;
+```
+
+### Key Performance Benefits:
+1. **Isolated Micro-Flashes:** Only the individual table cell or card that changed color triggers a paint operation.
+2. **Historical seed and current point:** The initial sparkline is seeded from the latest Yahoo 5-minute closes when available. Subsequent polling refreshes the latest value; fallback points may be synthetic if provider data is unavailable.
+
+---
+
+## 8. High-Performance Catmull-Rom Canvas Renderer
+
+PulseMark implements a **custom HTML5 Canvas Catmull-Rom cubic spline renderer** ([apps/web/src/components/stock-chart.tsx](apps/web/src/components/stock-chart.tsx)). Its input is Yahoo Finance 5-minute OHLCV bars when available; if Yahoo returns no usable history, the route can return generated fallback candles. The chart therefore reflects provider history only when the feed returns it.
+
+```mermaid
+flowchart TD
+    Data["Raw 40-Candle Price History (Open, High, Low, Close, Volume)"]
+    Retina["High-DPI Coordinate Normalizer (ctx.scale)"]
+    
+    subgraph SplinePipeline ["Catmull-Rom Spline Drawing Pipeline"]
+        CP["Compute Tangent Control Points: CP1 and CP2"]
+        Curve["ctx.bezierCurveTo: C1 Continuous Smooth Curve"]
+        Grad["Volumetric Linear Gradient Fill (Emerald / Rose)"]
+        CP --> Curve --> Grad
+    end
+
+    subgraph OverlayPipeline ["Interactive Canvas Overlays"]
+        Guideline["Floating T0 Session Baseline Guideline"]
+        Crosshair["Interactive Hover Crosshair and Price Pill"]
+        VolumeHist["Intraday Volume Histogram (Bottom 18%)"]
+    end
+
+    Data --> Retina
+    Retina --> SplinePipeline
+    Retina --> OverlayPipeline
+```
+
+### Mathematical Advantages of Catmull-Rom Splines:
+- **Zero Overshoot:** Unlike standard cubic splines that can wildly overshoot stock high/low extremes, Catmull-Rom curves pass strictly through every control point.
+- **Continuous Tangents ($C^1$ Continuity):** Velocity remains smooth across all inflection points, producing clean, organic financial curves that reflect momentum.
+
+---
+
+## 9. Session Lifecycle & Browser Persistence
+
+In the default Next.js mode, watchlists, session snapshots ($T_0$), settings, last ticks, audit logs, and simulator state are stored in the current browser's `localStorage`. This survives reloads in that browser profile but does not sync to other browsers or devices. The default mode does not send session snapshots to a server on unload.
+
+The optional Fastify external API mode can use **`navigator.sendBeacon`** to submit an exit snapshot:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Trader as Trader
+    participant Browser as Browser
+    participant Local as Browser localStorage
+    participant API as Optional Fastify Session Receiver
+
+    Trader->>Browser: Closes browser in default web mode
+    Browser->>Local: Commit latest known snapshot locally
+    opt External API mode is enabled
+        Trader->>Browser: Closes browser with Fastify configured
+        Browser->>API: navigator.sendBeacon(/api/session/snapshot, payload)
+        API->>API: Parse and store snapshot using configured API store
+    end
+```
+
+### Fastify Custom Content-Type Parser:
+The Fastify API includes a `text/plain` parser for beacon payloads:
+```typescript
+// server.ts
+fastify.addContentTypeParser('text/plain', { parseAs: 'string' }, (req, body, done) => {
+  try {
+    const json = JSON.parse(body as string);
+    done(null, json);
+  } catch {
+    done(null, body);
+  }
+});
+```
+Browser unload delivery is best-effort; `sendBeacon` does not guarantee that a server receives or stores every payload.
+
+---
+
+## 10. Production Infrastructure & Deployment Topology
+
+The deployed web app uses Vercel's Next.js runtime and same-origin API routes. The Fastify API can be deployed separately for users who explicitly configure external API mode. It is not a required backend for the Vercel app.
+
+```mermaid
+flowchart TD
+    TraderClient["Trader Client Browser"]
+
+    subgraph Vercel ["Default Vercel Deployment"]
+        NextApp["Next.js UI and API Routes"]
+        QuoteCache["Instance-local Yahoo quote and chart cache"]
+        NextApp --> QuoteCache
+    end
+
+    subgraph OptionalServer ["Optional Dedicated Fastify Deployment"]
+        FastifyServer["Fastify REST and SSE API"]
+        Nginx["Optional Nginx Reverse Proxy"]
+        RedisInstance["Optional Redis"]
+        Nginx --> FastifyServer
+        FastifyServer -. When configured .-> RedisInstance
+    end
+
+    subgraph MarketData ["Third-Party Market Data"]
+        Yahoo["Yahoo Finance Quotes and Chart Bars"]
+    end
+
+    Browser["Trader Browser"] -->|HTTPS and 3s polling| NextApp
+    Browser -. Optional external API mode .-> FastifyServer
+    QuoteCache --> Yahoo
+    FastifyServer --> Yahoo
+```
+
+### Default Next.js Data Routes:
+| Route | Purpose |
+| :--- | :--- |
+| `GET /api/stocks` | Yahoo quote fields for the default catalog and requested symbols; includes feed source and stale status. |
+| `GET /api/stocks/search?q=...` | Yahoo search filtered to NSE/BSE equity symbols and enriched with returned quote prices. |
+| `GET /api/stocks/:symbol` | Stock quote and intraday chart response. |
+| `GET /api/history` | Historical Yahoo chart bars used for Time Travel baselines. |
+| `GET /api/health` | App and feed-health response. |
+
+### Deployment and Data Notes:
+- The browser polls about every three seconds while visible. This is not a guarantee that Yahoo publishes a new quote every three seconds.
+- Yahoo Finance is a third-party provider, not a direct exchange feed; its values can be delayed, cached, or unavailable.
+- Quote and intraday caches are in-process and ephemeral on the Next.js server. They are not a shared Vercel cache or Redis.
+- Watchlists and session state are browser-local by default. No cross-device sync is configured by these routes.
+- Anomaly simulator shocks and network-chaos states are generated test scenarios, not market observations.
