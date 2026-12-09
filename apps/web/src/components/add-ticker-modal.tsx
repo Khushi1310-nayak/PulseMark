@@ -35,12 +35,14 @@ export function AddTickerModal({
   const [searching, setSearching] = useState(false);
   const [loading, setLoading] = useState(false);
   const [addedSymbols, setAddedSymbols] = useState<Set<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setQuery('');
       setRemoteResults(null);
       setAddedSymbols(new Set(existingSymbols));
+      setError(null);
       api.searchSymbols()
         .then((data) => setDefaultSymbols(data))
         .catch((err) => console.error('Failed to load symbols:', err));
@@ -98,12 +100,14 @@ export function AddTickerModal({
 
   const handleAdd = async (symbol: string, name: string, price: number) => {
     try {
+      setError(null);
       setLoading(true);
       await api.addTicker(watchlistId, symbol, name, price);
       setAddedSymbols((prev) => new Set([...Array.from(prev), symbol]));
       onTickerAdded();
     } catch (err) {
       console.error('Failed to add ticker:', err);
+      setError('Could not add this asset. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -156,6 +160,11 @@ export function AddTickerModal({
                   autoFocus
                 />
               </div>
+              {error && (
+                <div className="mt-2 flex items-center gap-1.5 text-[11px] font-mono text-rose-400" role="alert">
+                  <span>{error}</span>
+                </div>
+              )}
             </div>
 
             {/* Symbol List */}
