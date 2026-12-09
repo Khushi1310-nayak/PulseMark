@@ -1,3 +1,4 @@
+import { ok } from 'node:assert/strict';
 import { evaluateStockAnomaly, evaluateMarketState, DEFAULT_SENSITIVITY_CONFIG, StockTick } from './src/index.js';
 
 function runTests() {
@@ -36,7 +37,7 @@ function runTests() {
     vwap: 975.0,
   });
 
-  console.assert(
+  ok(
     !normalEval.requiresAttention,
     `Test 1 Failed: Expected normal trading, got score ${normalEval.anomalyScore}`
   );
@@ -57,11 +58,11 @@ function runTests() {
     vwap: 975.0,
   });
 
-  console.assert(
+  ok(
     shockedEval.requiresAttention,
     `Test 2 Failed: Expected attention required for +3.8% shock`
   );
-  console.assert(
+  ok(
     shockedEval.reasons.some((r) => r.type === 'PRICE_SURGE' || r.type === 'VOLUME_SPIKE'),
     'Test 2 Failed: Expected PRICE_SURGE / VOLUME_SPIKE reason'
   );
@@ -82,11 +83,11 @@ function runTests() {
     vwap: 975.0,
   });
 
-  console.assert(
+  ok(
     supportCrackEval.requiresAttention,
     'Test 3 Failed: Expected attention required for support crack'
   );
-  console.assert(
+  ok(
     supportCrackEval.reasons.some((r) => r.type === 'SUPPORT_BREAK'),
     "Test 3 Failed: Expected 'SUPPORT_BREAK' reason"
   );
@@ -112,11 +113,11 @@ function runTests() {
     lastActiveAt: new Date().toISOString(),
   });
 
-  console.assert(
+  ok(
     batchResult.attentionDesk.length === 2,
     `Test 4 Failed: Expected 2 items in Attention Desk, got ${batchResult.attentionDesk.length}`
   );
-  console.assert(
+  ok(
     batchResult.normalTrading.length === 1,
     `Test 4 Failed: Expected 1 item in Normal Trading, got ${batchResult.normalTrading.length}`
   );
