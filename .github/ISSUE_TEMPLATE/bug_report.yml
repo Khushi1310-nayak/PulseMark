@@ -1,0 +1,77 @@
+name: Bug report
+description: Report incorrect behavior in PulseMark's web app, market data flow, or optional API.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Search existing issues before submitting. Contributors must wait for a maintainer to assign an issue before starting work or opening a pull request. Never include credentials or private data.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did the problem happen?
+      options:
+        - Default web dashboard
+        - Stock detail page
+        - Add or manage watchlists
+        - Docs or evaluator simulator
+        - Optional Fastify API / SSE
+        - Other / not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: data_source
+    attributes:
+      label: Which data state did you see?
+      description: Check the feed indicator if the issue involves market data.
+      options:
+        - Live Yahoo Finance response
+        - Cached or stale response
+        - Synthetic / simulated data
+        - Not sure or not relevant
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the page, action, and relevant symbol or settings. Do not include account data.
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      placeholder: What should PulseMark have done?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      placeholder: What happened instead? Include a redacted error message if available.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Optional. Include browser and OS, or Node.js version for the API.
+      placeholder: Chrome on Windows 11; API Node.js 20
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched open issues for a duplicate.
+          required: true
+        - label: I removed secrets and personal data from this report.
+          required: true

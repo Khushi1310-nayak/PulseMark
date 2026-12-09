@@ -1,0 +1,54 @@
+name: Feature or improvement
+description: Suggest a focused improvement to PulseMark's watchlists, market view, or developer workflow.
+title: "[Enhancement]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Check existing issues first. For contributions, wait for a maintainer to assign the issue before starting work or opening a pull request. A suggestion is not automatically approved work.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which area would this improve?
+      options:
+        - Watchlist dashboard
+        - Stock detail and chart
+        - Session baseline or anomaly evaluation
+        - Add / manage watchlists
+        - Docs, accessibility, or usability
+        - Optional Fastify API / SSE
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the user task or friction, not just the proposed control.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed outcome
+      description: Explain what a user should be able to do after the change.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or constraints
+      description: Optional. Note simpler alternatives or whether this affects default web mode, optional API mode, or both.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched open issues for an existing request.
+          required: true
+        - label: This request is consistent with PulseMark's documented architecture and data limitations.
+          required: true

@@ -1,0 +1,39 @@
+name: Documentation correction
+description: Report unclear, outdated, or missing PulseMark documentation.
+title: "[Docs]: "
+labels:
+  - documentation
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Use this form for README, architecture, setup, API, or in-app documentation. Contributors must wait for maintainer assignment before starting work or opening a pull request.
+  - type: input
+    id: location
+    attributes:
+      label: Page or file
+      description: Add a link or repository path and section heading, if known.
+      placeholder: ARCHITECTURE.md — Optional Real-Time Streaming Engine
+    validations:
+      required: true
+  - type: textarea
+    id: issue
+    attributes:
+      label: What is unclear or incorrect?
+      description: Quote only a short phrase if needed; explain the impact.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested correction
+      description: Optional. Describe the information readers need.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched open issues for a duplicate.
+          required: true
