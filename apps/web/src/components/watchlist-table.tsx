@@ -41,6 +41,13 @@ export function WatchlistTable({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<FilterType>('ALL');
 
+  const watchlistIsEmpty = (activeWatchlist?.items?.length ?? 0) === 0;
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setFilterType('ALL');
+  };
+
   // Filter items in active watchlist
   const filteredItems = useMemo(() => {
     const symbolsInWatchlist = new Set(activeWatchlist?.items.map((i) => i.symbol) || []);
@@ -180,13 +187,27 @@ export function WatchlistTable({
                 <td colSpan={9} className="py-12 text-center text-slate-400">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <SlidersHorizontal className="w-6 h-6 text-slate-500" />
-                    <span>No assets found matching the selected criteria.</span>
-                    <button
-                      onClick={onOpenAddTicker}
-                      className="text-emerald-400 hover:underline text-xs mt-1"
-                    >
-                      Add an asset to this watchlist
-                    </button>
+                    {watchlistIsEmpty ? (
+                      <>
+                        <span>This watchlist has no assets yet.</span>
+                        <button
+                          onClick={onOpenAddTicker}
+                          className="text-emerald-400 hover:underline text-xs mt-1"
+                        >
+                          Add an asset to this watchlist
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span>No assets found matching the selected criteria.</span>
+                        <button
+                          onClick={clearFilters}
+                          className="text-emerald-400 hover:underline text-xs mt-1"
+                        >
+                          Clear filters
+                        </button>
+                      </>
+                    )}
                   </div>
                 </td>
               </tr>
