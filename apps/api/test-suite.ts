@@ -1,3 +1,4 @@
+import { ok } from 'node:assert/strict';
 import YahooFinance from 'yahoo-finance2';
 import { SYMBOL_TO_YAHOO, feedService } from './src/services/feed.service.js';
 import { deltaService } from './src/services/delta.service.js';
@@ -27,7 +28,7 @@ async function runTestSuite() {
     }
   }
 
-  console.assert(
+  ok(
     liveSuccessCount === symbols.length,
     `Test 1 Failed: Expected all ${symbols.length} tickers to return real prices, got ${liveSuccessCount}`
   );
@@ -47,8 +48,8 @@ async function runTestSuite() {
 
   for (const tc of timeTravelCases) {
     const snap = deltaService.simulateTimeTravel('test-user-audit', tc.minutes);
-    console.assert(snap !== null, `Failed to generate snapshot for ${tc.label}`);
-    console.assert(
+    ok(snap !== null, `Failed to generate snapshot for ${tc.label}`);
+    ok(
       Object.keys(snap.prices).length > 0,
       `Snapshot prices empty for ${tc.label}`
     );
@@ -56,7 +57,7 @@ async function runTestSuite() {
   }
 
   const openSnap = deltaService.createDefaultMarketOpenSnapshot('test-user-audit');
-  console.assert(openSnap !== null, 'Failed to generate market open snapshot');
+  ok(openSnap !== null, 'Failed to generate market open snapshot');
   console.log(`   ✓ Baseline Mode [Market Open] => Label: "${openSnap.benchmarkLabel}" | Tickers tracked: ${Object.keys(openSnap.prices).length}`);
 
   console.log('✅ [TEST 2 PASSED] All 6 temporal baseline modes successfully compute benchmark states.\n');
@@ -66,8 +67,8 @@ async function runTestSuite() {
   // ==========================================
   console.log('⚡ [TEST 3] Verifying Market Shock Injection & Anomaly Promotion...');
   const shockedTick = feedService.injectShock('TATAMOTORS', -4.5, 3.5, 'Test Breakdown Shock');
-  console.assert(shockedTick !== null, 'Shock injection returned null');
-  console.assert(
+  ok(shockedTick !== null, 'Shock injection returned null');
+  ok(
     shockedTick!.volumeRatio === 3.5,
     `Expected volumeRatio 3.5, got ${shockedTick?.volumeRatio}`
   );
@@ -75,8 +76,8 @@ async function runTestSuite() {
   const marketEval = deltaService.evaluateCurrentMarket('test-user-audit');
   const tatamotorsEval = marketEval.allEvaluations.find((e) => e.symbol === 'TATAMOTORS');
 
-  console.assert(tatamotorsEval !== undefined, 'TATAMOTORS evaluation not found');
-  console.assert(
+  ok(tatamotorsEval !== undefined, 'TATAMOTORS evaluation not found');
+  ok(
     tatamotorsEval!.requiresAttention,
     'Expected TATAMOTORS to require attention after -4.5% shock'
   );
@@ -89,11 +90,11 @@ async function runTestSuite() {
   console.log('🛡️  [TEST 4] Verifying 3-Tier Circuit Breaker Fallback & Recovery...');
   feedService.setSimulatedChaos(true, true);
   const healthTripped = feedService.getHealth();
-  console.assert(
+  ok(
     healthTripped.isCircuitBreakerTripped,
     'Expected circuit breaker to be tripped'
   );
-  console.assert(
+  ok(
     healthTripped.source === 'STALE_REDIS_CACHE',
     `Expected source STALE_REDIS_CACHE, got ${healthTripped.source}`
   );
@@ -103,11 +104,11 @@ async function runTestSuite() {
   feedService.setSimulatedChaos(false, false);
   feedService.clearShocks();
   const healthRestored = feedService.getHealth();
-  console.assert(
+  ok(
     !healthRestored.isCircuitBreakerTripped,
     'Expected circuit breaker to be restored'
   );
-  console.assert(
+  ok(
     healthRestored.source === 'LIVE_FEED',
     `Expected source LIVE_FEED, got ${healthRestored.source}`
   );
