@@ -37,31 +37,40 @@ export function WatchlistManagerDrawer({
   const [isCreating, setIsCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
+    null
+  );
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newWatchlistName.trim()) return;
 
     try {
+      setFeedback(null);
       const created = await api.createWatchlist(newWatchlistName.trim(), newWatchlistDesc.trim());
       setNewWatchlistName('');
       setNewWatchlistDesc('');
       setIsCreating(false);
       onRefreshWatchlists();
       onSelectWatchlist(created.id);
+      setFeedback({ type: 'success', message: 'Watchlist created.' });
     } catch (err) {
       console.error('Failed to create watchlist:', err);
+      setFeedback({ type: 'error', message: 'Could not create the watchlist. Please try again.' });
     }
   };
 
   const handleUpdate = async (id: string) => {
     if (!editingName.trim()) return;
     try {
+      setFeedback(null);
       await api.updateWatchlist(id, { name: editingName.trim() });
       setEditingId(null);
       onRefreshWatchlists();
+      setFeedback({ type: 'success', message: 'Watchlist renamed.' });
     } catch (err) {
       console.error('Failed to update watchlist:', err);
+      setFeedback({ type: 'error', message: 'Could not rename the watchlist. Please try again.' });
     }
   };
 
@@ -73,6 +82,7 @@ export function WatchlistManagerDrawer({
     if (!confirm('Are you sure you want to delete this watchlist?')) return;
 
     try {
+      setFeedback(null);
       await api.deleteWatchlist(id);
       onRefreshWatchlists();
       if (activeWatchlistId === id) {
@@ -81,8 +91,10 @@ export function WatchlistManagerDrawer({
           onSelectWatchlist(remaining[0].id);
         }
       }
+      setFeedback({ type: 'success', message: 'Watchlist deleted.' });
     } catch (err) {
       console.error('Failed to delete watchlist:', err);
+      setFeedback({ type: 'error', message: 'Could not delete the watchlist. Please try again.' });
     }
   };
 
@@ -130,6 +142,19 @@ export function WatchlistManagerDrawer({
 
               {/* Body */}
               <div className="p-5 overflow-y-auto space-y-4 flex-1 text-xs">
+                {/* Feedback banner */}
+                {feedback && (
+                  <div
+                    role="status"
+                    className={`p-2.5 rounded border text-[11px] font-mono ${
+                      feedback.type === 'success'
+                        ? 'bg-emerald-950/60 border-emerald-500/30 text-emerald-300'
+                        : 'bg-rose-950/60 border-rose-500/30 text-rose-300'
+                    }`}
+                  >
+                    {feedback.message}
+                  </div>
+                )}
                 {/* Watchlists List */}
                 <div className="space-y-2.5">
                   {watchlists.map((wl) => {
