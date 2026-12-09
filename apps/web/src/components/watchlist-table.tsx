@@ -15,6 +15,8 @@ import {
   Filter,
   Trash2,
   SlidersHorizontal,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 
 interface WatchlistTableProps {
@@ -28,6 +30,13 @@ interface WatchlistTableProps {
 }
 
 type FilterType = 'ALL' | 'ATTENTION' | 'GAINERS' | 'LOSERS';
+type SortBy = 'DEFAULT' | 'SESSION_CHANGE' | 'VOLUME_RATIO' | 'ANOMALY_SCORE';
+type SortDirection = 'desc' | 'asc';
+
+function getSessionDeltaPercent(item: MeaningfulChange): number {
+  if (Math.abs(item.priceDeltaPercent) > 25) return item.dayChangePercent;
+  return item.priceDeltaPercent !== 0 ? item.priceDeltaPercent : item.dayChangePercent;
+}
 
 export function WatchlistTable({
   evaluations,
@@ -40,6 +49,8 @@ export function WatchlistTable({
 }: WatchlistTableProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<FilterType>('ALL');
+  const [sortBy, setSortBy] = useState<SortBy>('DEFAULT');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
 
   // Filter items in active watchlist
   const filteredItems = useMemo(() => {
@@ -67,6 +78,30 @@ export function WatchlistTable({
       return true;
     });
   }, [evaluations, activeWatchlist, searchQuery, filterType]);
+
+  const sortedItems = useMemo(() => {
+    if (sortBy === 'DEFAULT') return filteredItems;
+
+    const getMetric = (item: MeaningfulChange): number => {
+      switch (sortBy) {
+        case 'SESSION_CHANGE':
+          return getSessionDeltaPercent(item);
+        case 'VOLUME_RATIO':
+          return item.volumeRatio;
+        case 'ANOMALY_SCORE':
+          return item.anomalyScore;
+      }
+    };
+
+    const dir = sortDirection === 'asc' ? 1 : -1;
+    return filteredItems
+      .map((item, idx) => ({ item, idx, value: getMetric(item) }))
+      .sort((a, b) => {
+        if (a.value !== b.value) return (a.value - b.value) * dir;
+        return a.idx - b.idx;
+      })
+      .map((entry) => entry.item);
+  }, [filteredItems, sortBy, sortDirection]);
 
   return (
     <div className="rounded-xl border border-border bg-surface shadow-xl overflow-hidden">
@@ -148,6 +183,43 @@ export function WatchlistTable({
             </button>
           </div>
 
+          <div className="flex items-center gap-1 bg-slate-900/80 p-0.5 rounded-md border border-border">
+            <select
+              aria-label="Sort watchlist by"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortBy)}
+              className="bg-transparent px-2 py-1 text-[11px] font-mono text-slate-200 focus:outline-none cursor-pointer"
+            >
+              <option value="DEFAULT" className="bg-slate-900 text-slate-200">
+                Sort: Default
+              </option>
+              <option value="SESSION_CHANGE" className="bg-slate-900 text-slate-200">
+                Sort: Session Δ
+              </option>
+              <option value="VOLUME_RATIO" className="bg-slate-900 text-slate-200">
+                Sort: Volume Ratio
+              </option>
+              <option value="ANOMALY_SCORE" className="bg-slate-900 text-slate-200">
+                Sort: Anomaly Score
+              </option>
+            </select>
+            {sortBy !== 'DEFAULT' && (
+              <button
+                type="button"
+                onClick={() => setSortDirection((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+                aria-label={sortDirection === 'desc' ? 'Sort descending' : 'Sort ascending'}
+                title={sortDirection === 'desc' ? 'Descending (click to switch)' : 'Ascending (click to switch)'}
+                className="p-1 rounded text-slate-300 hover:text-emerald-400 hover:bg-slate-800/80 transition-colors"
+              >
+                {sortDirection === 'desc' ? (
+                  <ArrowDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ArrowUp className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+          </div>
+
           <button
             onClick={onOpenAddTicker}
             className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 hover:bg-emerald-500 text-white transition-all shrink-0"
@@ -175,7 +247,7 @@ export function WatchlistTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-border/60 text-xs">
-            {filteredItems.length === 0 ? (
+            {sortedItems.length === 0 ? (
               <tr>
                 <td colSpan={9} className="py-12 text-center text-slate-400">
                   <div className="flex flex-col items-center justify-center gap-2">
@@ -191,12 +263,9 @@ export function WatchlistTable({
                 </td>
               </tr>
             ) : (
-              filteredItems.map((item) => {
+              sortedItems.map((item) => {
                 const flash = flashStates[item.symbol];
-                const displayDeltaPercent =
-                  Math.abs(item.priceDeltaPercent) > 25
-                    ? item.dayChangePercent
-                    : (item.priceDeltaPercent !== 0 ? item.priceDeltaPercent : item.dayChangePercent);
+                const displayDeltaPercent = getSessionDeltaPercent(item);
 
                 const displayPriceDelta =
                   Math.abs(item.priceDeltaPercent) > 25
