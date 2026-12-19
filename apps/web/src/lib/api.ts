@@ -123,7 +123,9 @@ export const api = {
 
   async searchSymbols(query?: string): Promise<{ symbol: string; name: string; price: number }[]> {
     if (useExternalApi) {
-      return fetchJson<{ symbol: string; name: string; price: number }[]>('/api/watchlists/search-symbols');
+      const trimmed = query?.trim();
+      const suffix = trimmed ? `?q=${encodeURIComponent(trimmed)}` : '';
+      return fetchJson<{ symbol: string; name: string; price: number }[]>(`/api/watchlists/search-symbols${suffix}`);
     }
     const trimmed = query?.trim() || '';
     if (trimmed.length >= 2) {

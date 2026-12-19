@@ -47,7 +47,7 @@ export function WatchlistTable({
 
     return evaluations.filter((item) => {
       // Must be in active watchlist
-      if (symbolsInWatchlist.size > 0 && !symbolsInWatchlist.has(item.symbol)) {
+      if (!symbolsInWatchlist.has(item.symbol)) {
         return false;
       }
 
