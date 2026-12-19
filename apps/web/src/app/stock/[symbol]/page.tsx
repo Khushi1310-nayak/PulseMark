@@ -33,20 +33,34 @@ export default function StockDeepDivePage() {
   const [selectedCandle, setSelectedCandle] = useState<StockHistoricalCandle | null>(null);
 
   useEffect(() => {
-    if (!symbol) return;
+    let cancelled = false;
+    setError(null);
+    setData(null);
+    setSelectedCandle(null);
+    if (!symbol) {
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     api.getStockDeepDive(symbol)
       .then((res) => {
+        if (cancelled) return;
         setData(res);
         if (res.history && res.history.length > 0) {
           setSelectedCandle(res.history[res.history.length - 1]);
         }
       })
       .catch((err) => {
+        if (cancelled) return;
         console.error('Failed to load stock deep dive:', err);
         setError(`Unable to load data for ${symbol}`);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => { cancelled = true; };
   }, [symbol]);
 
   if (loading) {
