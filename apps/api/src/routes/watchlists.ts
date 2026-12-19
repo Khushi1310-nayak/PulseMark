@@ -12,9 +12,13 @@ export const watchlistsRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // GET /api/watchlists/search-symbols
-  fastify.get('/search-symbols', async (request, reply) => {
+  fastify.get<{ Querystring: { q?: string } }>('/search-symbols', async (request, reply) => {
+    const query = (request.query.q || '').trim().toLowerCase();
     const symbols = mockStockService.getSupportedStocks();
-    return { success: true, data: symbols };
+    const matches = query
+      ? symbols.filter((stock) => stock.symbol.toLowerCase().includes(query) || stock.name.toLowerCase().includes(query))
+      : symbols;
+    return { success: true, data: matches };
   });
 
   // POST /api/watchlists
